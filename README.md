@@ -232,6 +232,8 @@ use UnifiedLogger::RequestLogger
 run MyApp
 ```
 
+Response bodies are only captured for text-based content types (`application/json`, any `+json`/`+xml` vendor type, `application/xml`, `application/graphql`, form-encoded bodies, and `text/plain`). Binary responses such as `application/pdf` or `application/octet-stream` are never loaded into the log. If building or writing the log line fails for any reason, a minimal fallback line with a `logging_error` field is emitted instead — a logging failure never alters the response.
+
 ### Background Jobs
 
 `JobLogger.log` works with any job engine — ActiveJob, Sidekiq, GoodJob, Que, or anything else. Pass job attributes as keyword arguments:
