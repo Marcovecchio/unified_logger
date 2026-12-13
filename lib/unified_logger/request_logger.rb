@@ -1,5 +1,14 @@
 module UnifiedLogger
   class RequestLogger
+    LOGGABLE_CONTENT_TYPES = %w[
+      application/json
+      application/x-www-form-urlencoded
+      application/xml
+      application/xhtml+xml
+      application/graphql
+      text/plain
+    ].freeze
+
     def initialize(app)
       @app = app
     end
@@ -13,9 +22,13 @@ module UnifiedLogger
       status, headers, response = @app.call(env)
     ensure
       if UnifiedLogger.current_logger.is_a?(UnifiedLogger::Logger) && !UnifiedLogger.silenced?
-        log = build_log(started, env, status, headers, response)
-        UnifiedLogger.transform_request_log_callable&.call(log, env)
-        UnifiedLogger::Logger.write_log(log)
+        begin
+          log = build_log(started, env, status, headers, response)
+          UnifiedLogger.transform_request_log_callable&.call(log, env)
+          UnifiedLogger::Logger.write_log(log)
+        rescue StandardError => e
+          write_fallback_log(env, status, e)
+        end
       end
     end
 
@@ -71,7 +84,7 @@ module UnifiedLogger
 
     def response_body(response, content_type)
       return nil if response.nil? || (response.respond_to?(:empty?) && response.empty?)
-      return nil if content_type&.exclude?("application/") && content_type.exclude?("text/plain")
+      return nil unless loggable_content_type?(content_type)
       return response_body(response.body, content_type) if response.respond_to?(:body)
 
       body = response.respond_to?(:map) ? response.join : response.to_s
@@ -87,16 +100,39 @@ module UnifiedLogger
 
       main_content_type = content_type&.split(";")&.first&.strip&.downcase
 
-      case main_content_type
-      when "application/json"
+      if main_content_type == "application/json" || main_content_type&.end_with?("+json")
         JSON.parse(body)
-      when "application/x-www-form-urlencoded"
+      elsif main_content_type == "application/x-www-form-urlencoded"
         Rack::Utils.parse_nested_query(body)
       else
         UnifiedLogger::Logger.trim(body)
       end
     rescue JSON::ParserError, TypeError, ArgumentError
       body
+    end
+
+    def loggable_content_type?(content_type)
+      return false if content_type.nil?
+
+      media_type = content_type.split(";").first.to_s.strip.downcase
+      LOGGABLE_CONTENT_TYPES.any? { |type| media_type.start_with?(type) } ||
+        media_type.end_with?("+json", "+xml")
+    end
+
+    # A logging failure must never alter the response, so this degrades to a
+    # minimal log line (and stderr as a last resort) instead of raising.
+    def write_fallback_log(env, status, error)
+      UnifiedLogger::Logger.write_log(
+        log_type:      :request,
+        timestamp:     UnifiedLogger.formatted_time,
+        id:            env["action_dispatch.request_id"],
+        path:          env["REQUEST_PATH"],
+        method:        env["REQUEST_METHOD"],
+        status:        status || 500,
+        logging_error: "#{error.class}: #{error.message}"
+      )
+    rescue StandardError
+      warn("[UnifiedLogger] logging failed: #{error.class}: #{error.message}")
     end
   end
 end

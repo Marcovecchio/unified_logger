@@ -96,17 +96,33 @@ module UnifiedLogger
       end
 
       def trim(data)
+        data = sanitize_encoding(data)
         data = filter(data)
         size = data.inspect.length
         max = UnifiedLogger.config[:max_log_field_size]
         return data if size < max
 
         begin
-          json = JSON.generate(data, quirks_mode: true)
+          json = JSON.generate(data)
         rescue JSON::GeneratorError, Encoding::UndefinedConversionError
           json = data.respond_to?("to_s") ? data.to_s : "unparseable object (instance of #{data.class.name})"
         end
         "#{json[0..max]}... (#{size - max} extra characters omitted)"
+      end
+
+      def sanitize_encoding(data)
+        return data unless data.is_a?(String)
+
+        if data.encoding == Encoding::UTF_8
+          return data if data.valid_encoding?
+        else
+          begin
+            return data.encode(Encoding::UTF_8)
+          rescue EncodingError
+            # fall through to the placeholder
+          end
+        end
+        "[binary data omitted (#{data.bytesize} bytes)]"
       end
 
       def format_exception(exception)

@@ -179,12 +179,55 @@ class UnifiedLogger::RequestLoggerTest < UnifiedLoggerTestCase
     assert_nil log["response"]["body"]
   end
 
+  test "does not capture binary response bodies and keeps the response intact" do
+    pdf = "%PDF-1.4 \xFF\xFE\x00binary".dup.force_encoding(Encoding::ASCII_8BIT)
+    middleware = UnifiedLogger::RequestLogger.new(
+      build_rack_app(headers: { "content-type" => "application/pdf" }, body: [pdf])
+    )
+
+    status, = middleware.call(build_rack_env(path: "/download.pdf"))
+
+    assert_equal 200, status
+    log = parsed_log_from(@io)
+    assert_nil log["response"]["body"]
+  end
+
+  test "returns nil for response without content-type" do
+    middleware = UnifiedLogger::RequestLogger.new(build_rack_app(headers: {}, body: ['{"ok":true}']))
+    middleware.call(build_rack_env)
+
+    log = parsed_log_from(@io)
+    assert_nil log["response"]["body"]
+  end
+
+  test "captures vendor +json content types" do
+    middleware = UnifiedLogger::RequestLogger.new(
+      build_rack_app(headers: { "content-type" => "application/vnd.api+json; charset=utf-8" }, body: ['{"ok":true}'])
+    )
+    middleware.call(build_rack_env)
+
+    log = parsed_log_from(@io)
+    assert_equal({ "ok" => true }, log["response"]["body"])
+  end
+
   test "handles invalid JSON in response gracefully" do
     middleware = UnifiedLogger::RequestLogger.new(build_rack_app(body: ["not{json"]))
     middleware.call(build_rack_env)
 
     log = parsed_log_from(@io)
     assert_equal "not{json", log["response"]["body"]
+  end
+
+  test "a logging failure never breaks the response" do
+    UnifiedLogger.transform_request_log = ->(_log, _env) { raise "transform boom" }
+    middleware = UnifiedLogger::RequestLogger.new(build_rack_app)
+
+    status, = middleware.call(build_rack_env)
+
+    assert_equal 200, status
+    log = parsed_log_from(@io)
+    assert_equal "request", log["log_type"]
+    assert_includes log["logging_error"], "transform boom"
   end
 
   # -- Silenced paths --

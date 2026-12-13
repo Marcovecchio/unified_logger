@@ -350,6 +350,24 @@ class UnifiedLogger::LoggerTest < UnifiedLoggerTestCase
     end
   end
 
+  test "replaces strings with invalid encoding by a placeholder" do
+    binary = "\xFF\xFEbinary".dup.force_encoding(Encoding::ASCII_8BIT)
+    result = UnifiedLogger::Logger.trim(binary)
+    assert_includes result, "binary data omitted"
+  end
+
+  test "replaces invalid UTF-8 strings by a placeholder" do
+    invalid = "bad \xFF utf8".dup.force_encoding(Encoding::UTF_8)
+    result = UnifiedLogger::Logger.trim(invalid)
+    assert_includes result, "binary data omitted"
+  end
+
+  test "converts non-UTF-8 text to UTF-8 instead of dropping it" do
+    latin = "ol\xE1".dup.force_encoding(Encoding::ISO_8859_1)
+    result = UnifiedLogger::Logger.trim(latin)
+    assert_equal "olá", result
+  end
+
   test "handles JSON::GeneratorError gracefully" do
     UnifiedLogger.configure(max_log_field_size: 5)
     bad_string = "x" * 100
